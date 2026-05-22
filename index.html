@@ -375,6 +375,7 @@ function parseLeads(csv) {
   for (let i = 1; i < lines.length; i++) {
     const c = parseCSVLine(lines[i]);
     if (c.length < 6) continue;
+    if ((c[0] || '').trim() !== 'Google') continue;
     const data = (c[1] || '').trim();
     if (!data.includes('/')) continue;
     rows.push({
