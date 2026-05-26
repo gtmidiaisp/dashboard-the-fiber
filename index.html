@@ -569,7 +569,11 @@ function buildDiaria(rows, invest) {
     if (!byDay[r.data]) { byDay[r.data] = []; order.push(r.data); }
     byDay[r.data].push(r);
   }
-  const days = [...new Set(order)];
+  const days = [...new Set(order)].sort((a, b) => {
+    const [da, ma] = a.split('/').map(Number);
+    const [db, mb] = b.split('/').map(Number);
+    return (ma * 100 + da) - (mb * 100 + db);
+  });
   const tbody = document.getElementById('tbody-diaria');
   tbody.innerHTML = '';
 
