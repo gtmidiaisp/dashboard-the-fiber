@@ -429,9 +429,18 @@ tfoot td.num    { text-align: right; color: #fff; }
 
     <div class="charts-row">
       <div class="chart-card full">
-        <h3>Taxa de conversão diária — Google vs Meta</h3>
+        <h3>Vendas diárias — Google vs Meta</h3>
         <div style="position:relative;height:240px;">
           <canvas id="chartComp2"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="charts-row">
+      <div class="chart-card full">
+        <h3>CPV por dia — Custo por venda (R$)</h3>
+        <div style="position:relative;height:240px;">
+          <canvas id="chartComp3"></canvas>
         </div>
       </div>
     </div>
@@ -446,7 +455,7 @@ const INVEST_URL  = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?f
 const META_GID    = '386378212';
 const META_URL    = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${META_GID}`;
 
-let chartMotivo = null, chartTrend = null, chartLeads = null, chartComp1 = null, chartComp2 = null;
+let chartMotivo = null, chartTrend = null, chartLeads = null, chartComp1 = null, chartComp2 = null, chartComp3 = null;
 let allRows = [], googleInvest = {}, metaInvest = {};
 let currentCanal = 'todos';
 
@@ -929,12 +938,16 @@ function buildComparativo(rows, gInvest, mInvest) {
 
   const gLeadsData = allDates.map(d => gByDay[d]?.leads ?? 0);
   const mLeadsData = allDates.map(d => mByDay[d]?.leads ?? 0);
-  const gConvData  = allDates.map(d =>
-    gByDay[d] && gByDay[d].leads > 0 ? +(gByDay[d].vend / gByDay[d].leads * 100).toFixed(1) : null
-  );
-  const mConvData  = allDates.map(d =>
-    mByDay[d] && mByDay[d].leads > 0 ? +(mByDay[d].vend / mByDay[d].leads * 100).toFixed(1) : null
-  );
+  const gVendData  = allDates.map(d => gByDay[d]?.vend  ?? 0);
+  const mVendData  = allDates.map(d => mByDay[d]?.vend  ?? 0);
+  const gCPVData   = allDates.map(d => {
+    const inv = gInvest[d]; const v = gByDay[d]?.vend;
+    return (inv && v) ? +(inv / v).toFixed(2) : null;
+  });
+  const mCPVData   = allDates.map(d => {
+    const inv = mInvest[d]; const v = mByDay[d]?.vend;
+    return (inv && v) ? +(inv / v).toFixed(2) : null;
+  });
 
   const baseScales = {
     x: { grid: { color: 'rgba(0,0,0,0.04)' }, ticks: { font: { size: 11 }, color: '#9a9892' } },
@@ -961,16 +974,35 @@ function buildComparativo(rows, gInvest, mInvest) {
     }
   });
 
-  /* Gráfico 2 — Linha: taxa de conversão por dia */
+  /* Gráfico 2 — Barras agrupadas: vendas por dia */
   if (chartComp2) { chartComp2.destroy(); chartComp2 = null; }
   chartComp2 = new Chart(document.getElementById('chartComp2').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: allDates,
+      datasets: [
+        { label: 'Google', data: gVendData, backgroundColor: 'rgba(121,41,129,0.85)', borderRadius: 4, borderSkipped: false },
+        { label: 'Meta',   data: mVendData, backgroundColor: 'rgba(43,170,226,0.85)',  borderRadius: 4, borderSkipped: false }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: baseLegend },
+      scales: { ...baseScales, y: { ...baseScales.y, ticks: { ...baseScales.y.ticks, callback: v => Math.floor(v) === v ? v : '' } } }
+    }
+  });
+
+  /* Gráfico 3 — Linha: CPV (custo por venda) por dia */
+  if (chartComp3) { chartComp3.destroy(); chartComp3 = null; }
+  chartComp3 = new Chart(document.getElementById('chartComp3').getContext('2d'), {
     type: 'line',
     data: {
       labels: allDates,
       datasets: [
         {
           label: 'Google',
-          data: gConvData,
+          data: gCPVData,
           borderColor: '#792981', backgroundColor: 'rgba(121,41,129,0.07)',
           fill: true, tension: 0.35,
           pointBackgroundColor: '#792981', pointRadius: 4, pointHoverRadius: 6,
@@ -978,7 +1010,7 @@ function buildComparativo(rows, gInvest, mInvest) {
         },
         {
           label: 'Meta',
-          data: mConvData,
+          data: mCPVData,
           borderColor: '#2BAAE2', backgroundColor: 'rgba(43,170,226,0.07)',
           fill: true, tension: 0.35,
           pointBackgroundColor: '#2BAAE2', pointRadius: 4, pointHoverRadius: 6,
@@ -991,11 +1023,11 @@ function buildComparativo(rows, gInvest, mInvest) {
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: baseLegend,
-        tooltip: { callbacks: { label: c => c.parsed.y != null ? ` ${c.dataset.label}: ${c.parsed.y}%` : ` ${c.dataset.label}: —` } }
+        tooltip: { callbacks: { label: c => c.parsed.y != null ? ` ${c.dataset.label}: ${fmtBRL(c.parsed.y)}` : ` ${c.dataset.label}: —` } }
       },
       scales: {
         x: baseScales.x,
-        y: { ...baseScales.y, ticks: { ...baseScales.y.ticks, callback: v => v + '%' } }
+        y: { ...baseScales.y, ticks: { ...baseScales.y.ticks, callback: v => 'R$ ' + v.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) } }
       }
     }
   });
