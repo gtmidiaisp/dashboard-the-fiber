@@ -8,6 +8,9 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Staatliches&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.js" integrity="sha384-iU8HYtnGQ8Cy4zl7gbNMOhsDTTKX02BTXptVP/vqAWIaTfM7isw76iyZCsjL2eVi" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/pt.js"></script>
 <style>
 :root {
   --brand-purple: #792981;
@@ -67,6 +70,51 @@ body {
   font-family: 'Inter', sans-serif;
 }
 .reload-btn:hover { background: rgba(255,255,255,0.18); }
+
+/* ── Period filter ── */
+.header-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.period-dropdown-wrap { position: relative; }
+.period-btn {
+  font-size: 12px; color: rgba(255,255,255,0.85);
+  background: rgba(255,255,255,0.1);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 8px;
+  padding: 7px 15px;
+  cursor: pointer;
+  display: flex; align-items: center; gap: 6px;
+  transition: background .15s;
+  font-family: 'Inter', sans-serif;
+}
+.period-btn:hover { background: rgba(255,255,255,0.18); }
+.period-dropdown {
+  position: absolute; right: 0; top: calc(100% + 6px);
+  background: #fff; border-radius: 10px; min-width: 170px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.18);
+  padding: 6px 0; z-index: 30;
+}
+.period-dropdown.hidden { display: none; }
+.period-option {
+  display: block; width: 100%; text-align: left;
+  padding: 8px 16px; font-size: 12px; font-weight: 500;
+  color: #6d6278; background: none; border: none; cursor: pointer;
+  font-family: 'Inter', sans-serif;
+}
+.period-option:hover { background: var(--purple-light); color: var(--brand-purple); }
+.period-option.active-option { color: var(--brand-purple); font-weight: 700; }
+.period-divider { height: 1px; background: rgba(0,0,0,0.07); margin: 4px 12px; }
+#dateRangePicker {
+  font-size: 12px; color: #1e1a24;
+  background: #fff; border: 1px solid rgba(255,255,255,0.3);
+  border-radius: 8px; padding: 7px 12px; min-width: 180px;
+  cursor: pointer; font-family: 'Inter', sans-serif;
+}
+.flatpickr-day.selected, .flatpickr-day.startRange, .flatpickr-day.endRange {
+  background: var(--brand-purple) !important; border-color: var(--brand-purple) !important;
+}
+.flatpickr-day.inRange {
+  background: var(--purple-light) !important; border-color: transparent !important; box-shadow: none !important;
+}
+.flatpickr-day.today:not(.selected) { border-color: var(--brand-purple) !important; }
 
 /* ── Tabs ── */
 .tabs {
@@ -308,7 +356,31 @@ tfoot td.num    { text-align: right; color: #fff; }
       <div class="header-updated" id="ultima-atualizacao"></div>
     </div>
   </div>
-  <button class="reload-btn" onclick="loadData()">↻ Atualizar</button>
+  <div class="header-controls">
+    <div class="period-dropdown-wrap" id="periodDropdownContainer">
+      <button class="period-btn" id="periodDropdownBtn">
+        <span id="periodLabel">Este mês</span>
+        <svg width="10" height="6" viewBox="0 0 10 6" fill="none" style="flex-shrink:0">
+          <path d="M1 1L5 5L9 1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <div id="periodDropdown" class="period-dropdown hidden">
+        <button class="period-option" data-period="today">Hoje</button>
+        <button class="period-option" data-period="yesterday">Ontem</button>
+        <button class="period-option" data-period="week">Esta semana</button>
+        <button class="period-option" data-period="lastweek">Última semana</button>
+        <button class="period-option active-option" data-period="month">Este mês</button>
+        <button class="period-option" data-period="lastmonth">Mês passado</button>
+        <button class="period-option" data-period="year">Este ano</button>
+        <div class="period-divider"></div>
+        <button class="period-option" data-period="custom">Personalizado</button>
+      </div>
+    </div>
+    <div id="customRange" style="display:none">
+      <input id="dateRangePicker" readonly placeholder="Selecionar período...">
+    </div>
+    <button class="reload-btn" onclick="loadData()">↻ Atualizar</button>
+  </div>
 </div>
 
 <div class="tabs">
@@ -458,6 +530,90 @@ const META_URL    = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?f
 let chartMotivo = null, chartTrend = null, chartLeads = null, chartComp1 = null, chartComp2 = null, chartComp3 = null;
 let allRows = [], googleInvest = {}, metaInvest = {};
 let currentCanal = 'todos';
+const YEAR = 2026;
+
+/* ── Period filter ── */
+let filterFrom = null, filterTo = null, activePeriod = 'month';
+
+const PERIOD_LABELS = {
+  today:     'Hoje',
+  yesterday: 'Ontem',
+  week:      'Esta semana',
+  lastweek:  'Última semana',
+  month:     'Este mês',
+  lastmonth: 'Mês passado',
+  year:      'Este ano',
+  custom:    'Personalizado',
+};
+
+function setDates(from, to) {
+  filterFrom = new Date(from.getFullYear(), from.getMonth(), from.getDate(), 0, 0, 0);
+  filterTo   = new Date(to.getFullYear(),   to.getMonth(),   to.getDate(),  23, 59, 59);
+}
+
+/* Usa a data mais recente presente nos dados como referência de "hoje",
+   já que as datas da planilha são fixadas no ano YEAR independente do
+   relógio do computador. */
+function getReferenceDate() {
+  if (!allRows.length) return new Date(YEAR, 0, 1);
+  return allRows.reduce((max, r) => r.dateObj > max ? r.dateObj : max, allRows[0].dateObj);
+}
+
+function applyPeriod(period, skipRender) {
+  activePeriod = period;
+  const now = getReferenceDate();
+
+  if (period === 'today') {
+    setDates(now, now);
+  } else if (period === 'yesterday') {
+    const d = new Date(now); d.setDate(d.getDate() - 1);
+    setDates(d, d);
+  } else if (period === 'week') {
+    const day = now.getDay();
+    const sun = new Date(now); sun.setDate(now.getDate() - day);
+    const sat = new Date(sun); sat.setDate(sun.getDate() + 6);
+    setDates(sun, sat);
+  } else if (period === 'lastweek') {
+    const day = now.getDay();
+    const thisSun = new Date(now); thisSun.setDate(now.getDate() - day);
+    const lastSun = new Date(thisSun); lastSun.setDate(thisSun.getDate() - 7);
+    const lastSat = new Date(lastSun); lastSat.setDate(lastSun.getDate() + 6);
+    setDates(lastSun, lastSat);
+  } else if (period === 'month') {
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    const last  = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    setDates(first, last);
+  } else if (period === 'lastmonth') {
+    const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const last  = new Date(now.getFullYear(), now.getMonth(), 0);
+    setDates(first, last);
+  } else if (period === 'year') {
+    const first = new Date(now.getFullYear(), 0, 1);
+    const last  = new Date(now.getFullYear(), 11, 31);
+    setDates(first, last);
+  }
+  /* 'custom': mantém filterFrom/filterTo já definidos pelo flatpickr */
+
+  const labelEl = document.getElementById('periodLabel');
+  if (labelEl) labelEl.textContent = PERIOD_LABELS[period] || period;
+
+  const customRange = document.getElementById('customRange');
+  if (customRange) customRange.style.display = period === 'custom' ? 'block' : 'none';
+
+  const dropdown = document.getElementById('periodDropdown');
+  if (dropdown) dropdown.classList.add('hidden');
+
+  document.querySelectorAll('.period-option').forEach(b => {
+    b.classList.toggle('active-option', b.dataset.period === period);
+  });
+
+  if (!skipRender && period !== 'custom') renderAll();
+}
+
+function getPeriodRows(rows) {
+  if (!filterFrom || !filterTo) return rows;
+  return rows.filter(r => r.dateObj >= filterFrom && r.dateObj <= filterTo);
+}
 
 /* ── Canal filter ── */
 function switchCanal(canal) {
@@ -477,12 +633,22 @@ function mergeInvest(g, m) {
 }
 
 function getFilteredData() {
-  const rows = currentCanal === 'todos' ? allRows
-             : allRows.filter(r => r.origem === (currentCanal === 'google' ? 'Google' : 'Meta'));
+  let rows = currentCanal === 'todos' ? allRows
+           : allRows.filter(r => r.origem === (currentCanal === 'google' ? 'Google' : 'Meta'));
+  rows = getPeriodRows(rows);
   const invest = currentCanal === 'google' ? googleInvest
                : currentCanal === 'meta'   ? metaInvest
                : mergeInvest(googleInvest, metaInvest);
   return { rows, invest };
+}
+
+/* ── Render all panels for current filters ── */
+function renderAll() {
+  updatePeriodoLabel();
+  const { rows, invest } = getFilteredData();
+  buildDiaria(rows, invest);
+  buildCompilado(rows, invest);
+  buildComparativo(getPeriodRows(allRows), googleInvest, metaInvest);
 }
 
 /* ── Tab switcher ── */
@@ -498,7 +664,7 @@ function switchTab(name, btn) {
 const DOW = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 function getDow(dateStr) {
   const [d, m] = dateStr.split('/').map(Number);
-  return DOW[new Date(2026, m - 1, d).getDay()];
+  return DOW[new Date(YEAR, m - 1, d).getDay()];
 }
 
 function fmtBRL(v) {
@@ -528,9 +694,12 @@ function parseLeads(csv) {
     if (origem !== 'Google' && origem !== 'Meta') continue;
     const data = (c[1] || '').trim();
     if (!data.includes('/')) continue;
+    const [dd, mm] = data.split('/').map(Number);
+    if (!dd || !mm) continue;
     rows.push({
       origem,
       data,
+      dateObj:     new Date(YEAR, mm - 1, dd),
       temperatura: (c[3] || '').trim(),
       motivo:      (c[4] || '').trim(),
       virouVenda:  (c[5] || '').trim() === 'TRUE',
@@ -1037,20 +1206,17 @@ function buildComparativo(rows, gInvest, mInvest) {
 }
 
 /* ── Period label ── */
-function updatePeriodo(rows) {
-  if (!rows.length) return;
-  const MONTHS = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
-  const sorted = [...new Set(rows.map(r => r.data))].sort((a, b) => {
-    const [da, ma] = a.split('/').map(Number);
-    const [db, mb] = b.split('/').map(Number);
-    return (ma * 100 + da) - (mb * 100 + db);
-  });
-  const [, mFirst] = sorted[0].split('/').map(Number);
-  const [, mLast]  = sorted[sorted.length - 1].split('/').map(Number);
-  const suf = mFirst === mLast
-    ? `de ${MONTHS[mFirst-1]}. de 2026`
-    : `de ${MONTHS[mFirst-1]}. a ${MONTHS[mLast-1]}. de 2026`;
-  document.getElementById('periodo').textContent = `${sorted[0]} a ${sorted[sorted.length-1]} ${suf}`;
+const MONTHS = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+function updatePeriodoLabel() {
+  if (!filterFrom || !filterTo) { document.getElementById('periodo').textContent = 'Todos os dados'; return; }
+  const f = filterFrom, t = filterTo;
+  const pad = n => String(n).padStart(2, '0');
+  const fStr = `${pad(f.getDate())}/${pad(f.getMonth()+1)}`;
+  const tStr = `${pad(t.getDate())}/${pad(t.getMonth()+1)}`;
+  const suf = f.getMonth() === t.getMonth()
+    ? `de ${MONTHS[f.getMonth()]}. de ${f.getFullYear()}`
+    : `de ${MONTHS[f.getMonth()]}. a ${MONTHS[t.getMonth()]}. de ${t.getFullYear()}`;
+  document.getElementById('periodo').textContent = fStr === tStr ? `${fStr} ${suf}` : `${fStr} a ${tStr} ${suf}`;
 }
 
 /* ── Load ── */
@@ -1074,11 +1240,8 @@ async function loadData() {
 
     if (!allRows.length) throw new Error('Nenhuma linha de lead encontrada na planilha.');
 
-    const { rows, invest } = getFilteredData();
-    buildDiaria(rows, invest);
-    buildCompilado(rows, invest);
-    buildComparativo(allRows, googleInvest, metaInvest);
-    updatePeriodo(allRows);
+    applyPeriod(activePeriod, true);
+    renderAll();
 
     document.getElementById('loading').style.display = 'none';
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
@@ -1108,6 +1271,38 @@ setInterval(() => {
     loadData();
   }
 }, 60 * 1000);
+
+/* ── Period dropdown ── */
+const periodDropdownBtn = document.getElementById('periodDropdownBtn');
+const periodDropdown    = document.getElementById('periodDropdown');
+
+periodDropdownBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  periodDropdown.classList.toggle('hidden');
+});
+document.addEventListener('click', e => {
+  if (!document.getElementById('periodDropdownContainer').contains(e.target)) {
+    periodDropdown.classList.add('hidden');
+  }
+});
+document.querySelectorAll('.period-option').forEach(btn => {
+  btn.addEventListener('click', () => applyPeriod(btn.dataset.period));
+});
+
+/* ── Custom range picker ── */
+flatpickr('#dateRangePicker', {
+  mode: 'range',
+  locale: 'pt',
+  dateFormat: 'd/m/Y',
+  onChange(selectedDates) {
+    if (selectedDates.length === 2) {
+      const [s, e] = selectedDates;
+      filterFrom = new Date(s.getFullYear(), s.getMonth(), s.getDate(), 0, 0, 0);
+      filterTo   = new Date(e.getFullYear(), e.getMonth(), e.getDate(), 23, 59, 59);
+      renderAll();
+    }
+  }
+});
 
 loadData();
 </script>
