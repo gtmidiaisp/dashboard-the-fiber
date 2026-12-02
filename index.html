@@ -530,7 +530,9 @@ const META_URL    = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?f
 let chartMotivo = null, chartTrend = null, chartLeads = null, chartComp1 = null, chartComp2 = null, chartComp3 = null;
 let allRows = [], googleInvest = {}, metaInvest = {};
 let currentCanal = 'todos';
-const YEAR = 2026;
+/* Ano do primeiro mês da planilha (Maio/26). As datas vêm só como dd/mm;
+   o ano é deduzido pela ordem das abas (vira o ano quando o mês volta para trás). */
+const FIRST_YEAR = 2026;
 
 /* ── Period filter ── */
 let filterFrom = null, filterTo = null, activePeriod = 'month';
@@ -552,10 +554,9 @@ function setDates(from, to) {
 }
 
 /* Usa a data mais recente presente nos dados como referência de "hoje",
-   já que as datas da planilha são fixadas no ano YEAR independente do
-   relógio do computador. */
+   já que a planilha pode estar alguns dias atrás do relógio do computador. */
 function getReferenceDate() {
-  if (!allRows.length) return new Date(YEAR, 0, 1);
+  if (!allRows.length) return new Date();
   return allRows.reduce((max, r) => r.dateObj > max ? r.dateObj : max, allRows[0].dateObj);
 }
 
@@ -663,9 +664,17 @@ function switchTab(name, btn) {
 /* ── Utils ── */
 const DOW = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 function getDow(dateStr) {
-  const [d, m] = dateStr.split('/').map(Number);
-  return DOW[new Date(YEAR, m - 1, d).getDay()];
+  const [d, m, y] = dateStr.split('/').map(Number);
+  return DOW[new Date(y, m - 1, d).getDay()];
 }
+/* Datas internas são dd/mm/aaaa; na tela aparecem como dd/mm */
+function shortDate(dateStr) { return dateStr.slice(0, 5); }
+function dateKey(dateStr) {
+  const [d, m, y] = dateStr.split('/').map(Number);
+  return y * 10000 + m * 100 + d;
+}
+function compareDates(a, b) { return dateKey(a) - dateKey(b); }
+const pad2 = n => String(n).padStart(2, '0');
 
 function fmtBRL(v) {
   if (v == null || isNaN(v)) return '—';
@@ -687,6 +696,7 @@ function parseCSVLine(line) {
 function parseLeads(csv) {
   const lines = csv.split('\n').filter(l => l.trim());
   const rows = [];
+  let year = FIRST_YEAR, curMonth = 0;
   for (let i = 1; i < lines.length; i++) {
     const c = parseCSVLine(lines[i]);
     if (c.length < 6) continue;
@@ -696,10 +706,14 @@ function parseLeads(csv) {
     if (!data.includes('/')) continue;
     const [dd, mm] = data.split('/').map(Number);
     if (!dd || !mm) continue;
+    let y = year;
+    if (curMonth && mm < curMonth - 6)      { year++; y = year; curMonth = mm; } /* virou o ano (Dez -> Jan) */
+    else if (curMonth && mm > curMonth + 6) { y = year - 1; }                    /* linha atrasada do ano anterior */
+    else if (mm > curMonth)                 { curMonth = mm; }
     rows.push({
       origem,
-      data,
-      dateObj:     new Date(YEAR, mm - 1, dd),
+      data:        `${pad2(dd)}/${pad2(mm)}/${y}`,
+      dateObj:     new Date(y, mm - 1, dd),
       temperatura: (c[3] || '').trim(),
       motivo:      (c[4] || '').trim(),
       virouVenda:  (c[5] || '').trim() === 'TRUE',
@@ -719,8 +733,8 @@ function parseInvest(csv) {
     const day = c[0].trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
     const cost = parseFloat(c[1].trim().replace(',', '.')) || 0;
-    const [, mm, dd] = day.split('-');
-    const key = `${dd}/${mm}`;
+    const [yyyy, mm, dd] = day.split('-');
+    const key = `${dd}/${mm}/${yyyy}`;
     byDate[key] = (byDate[key] || 0) + cost;
   }
   return byDate;
@@ -747,11 +761,7 @@ function buildDiaria(rows, invest) {
     if (!byDay[r.data]) { byDay[r.data] = []; order.push(r.data); }
     byDay[r.data].push(r);
   }
-  const days = [...new Set(order)].sort((a, b) => {
-    const [da, ma] = a.split('/').map(Number);
-    const [db, mb] = b.split('/').map(Number);
-    return (ma * 100 + da) - (mb * 100 + db);
-  });
+  const days = [...new Set(order)].sort(compareDates);
   const tbody = document.getElementById('tbody-diaria');
   tbody.innerHTML = '';
 
@@ -782,7 +792,7 @@ function buildDiaria(rows, invest) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td style="color:#9a8fa5;font-size:12px;">${getDow(date)}</td>
-      <td style="font-weight:600;">${date}</td>
+      <td style="font-weight:600;">${shortDate(date)}</td>
       <td class="invest">${inv != null ? fmtBRL(inv) : '<span class="dash">—</span>'}</td>
       <td class="num">${total}</td>
       <td class="cpl">${cpl != null ? fmtBRL(cpl) : '<span class="dash">—</span>'}</td>
@@ -942,11 +952,7 @@ function buildTrend(rows, invest) {
     byDay[r.data].leads++;
     if (cat(r) === 'vendido') byDay[r.data].vend++;
   }
-  const sorted = Object.keys(byDay).sort((a, b) => {
-    const [da, ma] = a.split('/').map(Number);
-    const [db, mb] = b.split('/').map(Number);
-    return (ma * 100 + da) - (mb * 100 + db);
-  });
+  const sorted = Object.keys(byDay).sort(compareDates);
 
   const lineOpts = () => ({
     responsive: true, maintainAspectRatio: false,
@@ -975,7 +981,7 @@ function buildTrend(rows, invest) {
   chartTrend = new Chart(document.getElementById('chartTrend').getContext('2d'), {
     type: 'line',
     data: {
-      labels: sorted,
+      labels: sorted.map(shortDate),
       datasets: [
         {
           label: 'Investimento (R$)',
@@ -1011,7 +1017,7 @@ function buildTrend(rows, invest) {
   chartLeads = new Chart(document.getElementById('chartLeads').getContext('2d'), {
     type: 'line',
     data: {
-      labels: sorted,
+      labels: sorted.map(shortDate),
       datasets: [
         {
           label: 'Leads',
@@ -1087,11 +1093,7 @@ function buildComparativo(rows, gInvest, mInvest) {
   document.getElementById('comp-meta-metrics').innerHTML   = renderMetrics(m);
 
   /* Datas unificadas ordenadas */
-  const allDates = [...new Set([...gRows.map(r => r.data), ...mRows.map(r => r.data)])].sort((a, b) => {
-    const [da, ma] = a.split('/').map(Number);
-    const [db, mb] = b.split('/').map(Number);
-    return (ma * 100 + da) - (mb * 100 + db);
-  });
+  const allDates = [...new Set([...gRows.map(r => r.data), ...mRows.map(r => r.data)])].sort(compareDates);
 
   const gByDay = {}, mByDay = {};
   for (const r of gRows) {
@@ -1129,7 +1131,7 @@ function buildComparativo(rows, gInvest, mInvest) {
   chartComp1 = new Chart(document.getElementById('chartComp1').getContext('2d'), {
     type: 'bar',
     data: {
-      labels: allDates,
+      labels: allDates.map(shortDate),
       datasets: [
         { label: 'Google', data: gLeadsData, backgroundColor: 'rgba(121,41,129,0.85)', borderRadius: 4, borderSkipped: false },
         { label: 'Meta',   data: mLeadsData, backgroundColor: 'rgba(43,170,226,0.85)',  borderRadius: 4, borderSkipped: false }
@@ -1148,7 +1150,7 @@ function buildComparativo(rows, gInvest, mInvest) {
   chartComp2 = new Chart(document.getElementById('chartComp2').getContext('2d'), {
     type: 'bar',
     data: {
-      labels: allDates,
+      labels: allDates.map(shortDate),
       datasets: [
         { label: 'Google', data: gVendData, backgroundColor: 'rgba(121,41,129,0.85)', borderRadius: 4, borderSkipped: false },
         { label: 'Meta',   data: mVendData, backgroundColor: 'rgba(43,170,226,0.85)',  borderRadius: 4, borderSkipped: false }
@@ -1170,7 +1172,7 @@ function buildComparativo(rows, gInvest, mInvest) {
   chartComp3 = new Chart(document.getElementById('chartComp3').getContext('2d'), {
     type: 'line',
     data: {
-      labels: allDates,
+      labels: allDates.map(shortDate),
       datasets: [
         {
           label: 'Google',
